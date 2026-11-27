@@ -1,0 +1,56 @@
+name: Publicar SNR vs cMCF
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snr-github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.packages.outputs.ready }}
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v6
+      - name: Comprobar los dos paquetes
+        id: packages
+        shell: bash
+        run: |
+          if [[ -f snr-site-1.zip && -f snr-site-2.zip ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo '## Publicacion pendiente' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Sube snr-site-1.zip y snr-site-2.zip a la raiz de main, sin descomprimir. Activa Settings > Pages > Source: GitHub Actions.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verificar integridad y reconstruir el sitio
+        if: steps.packages.outputs.ready == 'true'
+        run: python3 scripts/build_site.py
+      - name: Preparar el artefacto de GitHub Pages
+        if: steps.packages.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    if: needs.build.outputs.ready == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publicar la visualizacion
+        id: deployment
+        uses: actions/deploy-pages@v4
