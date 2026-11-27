@@ -14,12 +14,21 @@ concurrency:
 
 jobs:
   build:
+    name: Validar Pages y preparar el sitio
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     outputs:
       ready: ${{ steps.packages.outputs.ready }}
     steps:
       - name: Descargar el repositorio
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validar la configuracion de GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
       - name: Comprobar los dos paquetes
         id: packages
         shell: bash
@@ -28,8 +37,20 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
             echo 'ready=false' >> "$GITHUB_OUTPUT"
-            echo '## Publicacion pendiente' >> "$GITHUB_STEP_SUMMARY"
-            echo 'Sube snr-site-1.zip y snr-site-2.zip a la raiz de main, sin descomprimir. Activa Settings > Pages > Source: GitHub Actions.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::notice::Pages esta configurado. La animacion NO esta publicada: faltan los paquetes del sitio.'
+            {
+              echo '## Pages configurado; publicacion pendiente'
+              echo ''
+              echo 'La configuracion de GitHub Pages ha sido validada. Este resultado no significa que la animacion este publicada.'
+              echo ''
+              echo 'Sube snr-site-1.zip y snr-site-2.zip a la raiz de main, sin descomprimir ni cambiar sus nombres.'
+              echo 'No necesitas crear otro workflow ni configurar las plantillas Jekyll o Static HTML.'
+              echo ''
+              echo 'Archivos pendientes:'
+              for file in snr-site-1.zip snr-site-2.zip; do
+                if [[ ! -f "$file" ]]; then printf -- '- %s\n' "$file"; fi
+              done
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Verificar integridad y reconstruir el sitio
         if: steps.packages.outputs.ready == 'true'
@@ -41,6 +62,7 @@ jobs:
           path: _site
 
   deploy:
+    name: Publicar la animacion interactiva
     if: needs.build.outputs.ready == 'true'
     needs: build
     runs-on: ubuntu-latest
@@ -54,3 +76,13 @@ jobs:
       - name: Publicar la visualizacion
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Mostrar el enlace publicado
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          {
+            echo '## Animacion publicada'
+            echo ''
+            printf 'Sitio: %s\n\n' "$PAGE_URL"
+            printf 'Modo presentacion: %s?present=1&autoplay=1\n' "$PAGE_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
