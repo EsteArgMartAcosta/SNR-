@@ -1,0 +1,176 @@
+<!doctype html>
+<!-- Original SNR flow viewer, published separately. The binary data files are identical to those in the uploaded HTML (SHA-256 verified). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two flows</title>
+<style>
+:root {--ink:#121620;--ink2:#4a5263;--line:#dde1e8;--bg:#ffffff;--view:#f6f7f9;--accent:#2a5bd7}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.3 "DejaVu Sans","Source Sans 3",system-ui,sans-serif;overflow:hidden}
+#bar{display:flex;align-items:center;gap:14px;padding:4px 10px 6px}
+#play{font:inherit;width:84px;padding:3px 0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}
+#p{flex:1;accent-color:var(--accent)}
+#lab{min-width:190px;color:var(--ink2);font-variant-numeric:tabular-nums}
+#cbar{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--ink2);font-size:12px}
+#cbar span.ramp{width:150px;height:10px;border-radius:2px;background:linear-gradient(90deg,#1f5fb4,#7fa9e0,#eeeeeb,#f2a37f,#c8481a)}
+#grid{display:grid;grid-template-columns:22px repeat(3,1fr);grid-template-rows:20px 1fr 1fr;gap:4px;height:calc(100% - 44px);padding:0 6px 6px;box-sizing:border-box}
+.col{text-align:center;font-size:14px;color:var(--ink)}
+.row{writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:14px}
+.view{position:relative;background:var(--view);border-radius:6px;overflow:hidden;min-height:0}
+.view canvas{display:block;width:100%;height:100%}
+.tag{position:absolute;left:8px;bottom:6px;color:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums;pointer-events:none}
+.msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink2);font-size:13px}
+</style>
+</head>
+<body>
+<div id="bar">
+<button id="play">▶ play</button>
+<input id="p" type="range" min="0" max="64" step="1" value="64" aria-label="progress of both flows">
+<span id="lab"></span>
+<span id="cbar">log a&nbsp; −3 <span class="ramp"></span> +3</span>
+</div>
+<div id="grid">
+<div></div><div class="col">lionhead</div><div class="col">pegasus</div><div class="col">xyz</div>
+<div class="row">SNR best</div>
+<div class="view" id="v-snr-lionhead"><div class="msg">loading…</div></div>
+<div class="view" id="v-snr-pegasus"><div class="msg">loading…</div></div>
+<div class="view" id="v-snr-xyz"><div class="msg">loading…</div></div>
+<div class="row">cMCF</div>
+<div class="view" id="v-cmcf-lionhead"><div class="msg">loading…</div></div>
+<div class="view" id="v-cmcf-pegasus"><div class="msg">loading…</div></div>
+<div class="view" id="v-cmcf-xyz"><div class="msg">loading…</div></div>
+</div>
+<script src="assets/vendor/three.min.js"></script>
+<script src="assets/vendor/OrbitControls.js"></script>
+<script>
+(async () => {
+  const SHAPES = ['lionhead','pegasus','xyz'];
+  const VIEW = {lionhead:[[-0.6,-0.5,1.0],[0,-1,0]],pegasus:[[1.0,0.25,0.6],[0,1,0]],xyz:[[0.3,0.35,1.0],[0,1,0]]};
+  const STOPS=['#1f5fb4','#7fa9e0','#eeeeeb','#f2a37f','#c8481a'].map(h=>new THREE.Color(h));
+  const LUT=new Float32Array(256*3);
+  for(let q=0;q<256;q++){
+    const u=q/255*(STOPS.length-1),i=Math.min(Math.floor(u),STOPS.length-2),f=u-i;
+    const c=STOPS[i].clone().lerp(STOPS[i+1],f);
+    LUT[3*q]=c.r;LUT[3*q+1]=c.g;LUT[3*q+2]=c.b;
+  }
+  const errors=document.querySelectorAll('.msg');
+  if(typeof DecompressionStream==='undefined'){
+    errors.forEach(m=>m.textContent='Please open this file in a recent Chrome, Edge, Firefox or Safari browser.');
+    return;
+  }
+  const bin=async(name,T)=>{
+    const response=await fetch('assets/data/'+name+'.gz');
+    if(!response.ok)throw new Error('Unable to load '+name+' ('+response.status+')');
+    const stream=response.body.pipeThrough(new DecompressionStream('gzip'));
+    return new T(await new Response(stream).arrayBuffer());
+  };
+  let idx;
+  try{
+    const response=await fetch('assets/data/index.json');
+    if(!response.ok)throw new Error('Unable to load index.json');
+    idx=await response.json();
+  }catch(e){errors.forEach(m=>m.textContent=e.message);return;}
+  const LAST=idx.frames-1;
+  const fmtTau=x=>x===0?'0':(x<1e-3?x.toExponential(1):x.toFixed(4));
+  const views=[];
+  function render(){for(const v of views)v.renderer.render(v.scene,v.camera);}
+  function fill(v,p){
+    const {faces,nV,nF,B}=v.data,pos=v.data['pos_'+v.row],la=v.data['la_'+v.row];
+    const P=v.geom.attributes.position.array,C=v.geom.attributes.color.array,off=p*nV*3,s=2*B/65535;
+    for(let f=0;f<nF;f++){
+      const cq=3*la[p*nF+f];
+      for(let k=0;k<3;k++){
+        const vi=off+3*faces[3*f+k],o=9*f+3*k;
+        P[o]=pos[vi]*s-B;P[o+1]=pos[vi+1]*s-B;P[o+2]=pos[vi+2]*s-B;
+        C[o]=LUT[cq];C[o+1]=LUT[cq+1];C[o+2]=LUT[cq+2];
+      }
+    }
+    v.geom.attributes.position.needsUpdate=true;
+    v.geom.attributes.color.needsUpdate=true;
+    v.geom.computeVertexNormals();
+  }
+  const slider=document.getElementById('p'),lab=document.getElementById('lab');
+  slider.max=String(LAST);
+  function show(p){
+    lab.textContent='frame '+p+' / '+LAST+'  ·  '+(100*p/LAST).toFixed(0)+'% of each path';
+    for(const v of views){
+      fill(v,p);
+      const meta=idx.shapes[v.shape];
+      v.tag.textContent=v.row==='snr'
+        ? 't = '+meta.snr_t[p].toFixed(3)
+        : 'τ = '+fmtTau(meta.cmcf_tau[p])+'  (step '+meta.cmcf_step[p]+')';
+    }
+    render();
+  }
+  try{
+    for(const shape of SHAPES){
+      const m=idx.shapes[shape];
+      const data={nV:m.n_vertices,nF:m.n_faces,B:idx.box,
+        faces:await bin(shape+'_faces.u32',Uint32Array),
+        pos_snr:await bin(shape+'_pos_snr.u16',Uint16Array),
+        pos_cmcf:await bin(shape+'_pos_cmcf.u16',Uint16Array),
+        la_snr:await bin(shape+'_la_snr.u8',Uint8Array),
+        la_cmcf:await bin(shape+'_la_cmcf.u8',Uint8Array)};
+      const pair=[];
+      for(const row of ['snr','cmcf']){
+        const el=document.getElementById('v-'+row+'-'+shape);
+        el.querySelector('.msg').remove();
+        const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+        renderer.setClearColor(0xf6f7f9);
+        el.appendChild(renderer.domElement);
+        const scene=new THREE.Scene();
+        const camera=new THREE.PerspectiveCamera(30,1,0.05,50);
+        const [d,up]=VIEW[shape],n=Math.hypot(...d);
+        camera.position.set(4.2*d[0]/n,4.2*d[1]/n,4.2*d[2]/n);
+        camera.up.set(...up);camera.lookAt(0,0,0);
+        scene.add(new THREE.AmbientLight(0xffffff,0.55));
+        const key=new THREE.DirectionalLight(0xffffff,0.6);
+        key.position.set(1,1,2);camera.add(key);scene.add(camera);
+        const geom=new THREE.BufferGeometry();
+        geom.setAttribute('position',new THREE.BufferAttribute(new Float32Array(data.nF*9),3));
+        geom.setAttribute('color',new THREE.BufferAttribute(new Float32Array(data.nF*9),3));
+        scene.add(new THREE.Mesh(geom,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
+        const controls=new THREE.OrbitControls(camera,renderer.domElement);
+        controls.enablePan=false;
+        const tag=document.createElement('div');tag.className='tag';el.appendChild(tag);
+        const v={shape,row,el,renderer,scene,camera,controls,geom,data,tag};
+        views.push(v);pair.push(v);
+      }
+      for(const [a,b] of [[pair[0],pair[1]],[pair[1],pair[0]]]){
+        a.controls.addEventListener('change',()=>{
+          b.camera.position.copy(a.camera.position);b.camera.up.copy(a.camera.up);
+          b.camera.lookAt(0,0,0);render();
+        });
+      }
+    }
+  }catch(e){
+    document.querySelectorAll('.msg').forEach(m=>m.textContent='The 3-D data could not be loaded: '+e.message);
+    return;
+  }
+  function resize(){
+    for(const v of views){
+      const w=v.el.clientWidth,h=v.el.clientHeight;
+      v.renderer.setSize(w,h,false);v.camera.aspect=w/h;v.camera.updateProjectionMatrix();
+    }
+    render();
+  }
+  window.addEventListener('resize',resize);
+  resize();show(+slider.value);
+  slider.addEventListener('input',()=>show(+slider.value));
+  let timer=null;const btn=document.getElementById('play');
+  btn.addEventListener('click',()=>{
+    if(timer){clearInterval(timer);timer=null;btn.textContent='▶ play';return;}
+    if(+slider.value===LAST)slider.value=0;
+    btn.textContent='❚❚ pause';
+    timer=setInterval(()=>{
+      const p=+slider.value+1;slider.value=p;show(p);
+      if(p>=LAST){clearInterval(timer);timer=null;btn.textContent='▶ play';}
+    },140);
+  });
+  document.body.classList.add('embed');
+})();
+</script>
+</body>
+</html>
