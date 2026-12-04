@@ -19,7 +19,7 @@ jobs:
             bytes=$(wc -c </tmp/check-file)
             echo "$code $bytes $path"
             if [[ "$code" != '200' || "$bytes" -lt 10 ]]; then
-              echo "Missing or blocked: $path"
+              echo "Missing or blocked: $path"; echo "Response preview:"; head -c 1800 /tmp/check-file | tr "\n" " "; echo
               exit 1
             fi
           done
