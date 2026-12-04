@@ -55,9 +55,13 @@ jobs:
       - name: Verificar integridad y reconstruir el sitio
         if: steps.packages.outputs.ready == 'true'
         run: python3 scripts/build_site.py
-      - name: Incorporar la ruta adicional del experimento
+      - name: Publicar experimento original sin modificar el sitio principal
         if: steps.packages.outputs.ready == 'true'
-        run: cp snr-vs-cmcf-interactivo.html _site/snr-vs-cmcf-interactivo.html
+        shell: bash
+        run: |
+          mkdir -p _site/experimento-original
+          cp experimento-original/index.html _site/experimento-original/index.html
+          cp -a _site/assets _site/experimento-original/assets
       - name: Preparar el artefacto de GitHub Pages
         if: steps.packages.outputs.ready == 'true'
         uses: actions/upload-pages-artifact@v4
