@@ -1,0 +1,26 @@
+name: Verificar publicacion Cloudflare SNR Decker
+on:
+  push:
+    branches: [cloudflare-verify]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar HTML y geometria
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT='https://snr-decker-experimentos.mighty-wallflower-006.workers.dev'
+          for path in '/' '/snr-experiments-deck.html' '/fig-evolution.html' '/fig-checker.html' '/fig-tissot.html' '/evolution/index.json' '/evolution/viewer-evo.js' '/spheregrid/viewer.js' '/support/three-local/three.min.js' '/support/three-local/TrackballControls.js' '/evolution/lionhead_s0_pos.u16' '/spheregrid/ico7_faces.u32'; do
+            code=$(curl -sSL --retry 2 --connect-timeout 12 --max-time 45 -o /tmp/check-file -w '%{http_code}' "$ROOT$path")
+            bytes=$(wc -c </tmp/check-file)
+            echo "$code $bytes $path"
+            if [[ "$code" != '200' || "$bytes" -lt 10 ]]; then
+              echo "Missing or blocked: $path"
+              exit 1
+            fi
+          done
+          echo "All 12 files returned HTTP 200."
