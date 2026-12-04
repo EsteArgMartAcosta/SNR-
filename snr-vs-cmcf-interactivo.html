@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SNR vs. cMCF — Experimento interactivo</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#fff}
+iframe{display:block;border:0;width:100%;height:100%;background:#fff}
+</style>
+</head>
+<body>
+<iframe id="experiment" title="SNR vs. cMCF: comparación interactiva de flujos" allow="fullscreen" allowfullscreen src="./index.html?present=1&amp;autoplay=1"></iframe>
+<script>
+const q=new URLSearchParams(location.search);
+if(!q.has("present"))q.set("present","1");
+if(!q.has("autoplay"))q.set("autoplay","1");
+document.getElementById("experiment").src="./index.html?"+q.toString();
+</script>
+</body>
+</html>
