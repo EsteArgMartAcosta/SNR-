@@ -1,0 +1,76 @@
+name: SNR Decker - Cloudflare independiente
+on:
+  push:
+    branches: [cloudflare-decker-preview]
+permissions:
+  contents: read
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruir los datos originales del Decker
+        run: |
+          mkdir -p _site
+          python3 scripts/build_decker_site.py
+          mv _site/decker-experimentos dist
+          rm -rf dist/support/vendor/mathjax-fonts dist/support/vendor/highlight
+          python3 - <<'PY'
+          from pathlib import Path
+          paths=[p for p in Path('dist').rglob('*') if p.is_file()]
+          assert len(paths) <= 1000, len(paths)
+          assert all(p.stat().st_size < 5*1024*1024 for p in paths)
+          for name in ('index.html','snr-experiments-deck.html','fig-evolution.html','fig-tissot.html','fig-checker.html','evolution/index.json','spheregrid/index.json'):
+              assert (Path('dist')/name).is_file(), name
+          print('Verified Decker 3-D data. Files:', len(paths))
+          PY
+      - name: Descargar Three.js localmente
+        run: |
+          mkdir -p dist/support/three-local
+          curl -fLsS --retry 3 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js' -o dist/support/three-local/three.min.js
+          curl -fLsS --retry 3 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TrackballControls.js' -o dist/support/three-local/TrackballControls.js
+          python3 - <<'PY'
+          from pathlib import Path
+          a='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'
+          b='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TrackballControls.js'
+          for name in ('fig-evolution.html','fig-tissot.html','fig-checker.html'):
+              p=Path('dist')/name;s=p.read_text()
+              assert a in s and b in s
+              p.write_text(s.replace(a,'support/three-local/three.min.js').replace(b,'support/three-local/TrackballControls.js'))
+          assert (Path('dist/support/three-local/three.min.js').stat().st_size > 50000)
+          assert (Path('dist/support/three-local/TrackballControls.js').stat().st_size > 2000)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publicar en Cloudflare Workers temporalmente
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! npm exec --yes wrangler@latest -- deploy ./dist --name snr-decker-experimentos --temporary --compatibility-date 2026-12-04 > /tmp/wrangler-snr.log 2>&1; then
+            sed -E 's/(claimToken=)[^[:space:]]+/\1[REDACTED]/g' /tmp/wrangler-snr.log | tail -70
+            exit 1
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,os
+          log=Path('/tmp/wrangler-snr.log').read_text(errors='replace')
+          urls=re.findall(r'https://[a-z0-9.-]+\.workers\.dev(?:/[a-z0-9_/?&=%+.-]*)?',log,re.I)
+          claims=re.findall(r'https://dash\.cloudflare\.com/claim-preview\?claimToken=[A-Za-z0-9_.-]+',log)
+          if not urls or not claims:
+              print(re.sub(r'claimToken=\S+','claimToken=[REDACTED]',log)[-1500:])
+              raise SystemExit('Missing Cloudflare URL or claim link')
+          url=urls[-1].rstrip('/')
+          Path('cloudflare-access.txt').write_text('PUBLIC_URL='+url+'\nCLAIM_URL='+claims[-1]+'\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write('Cloudflare Decker URL: '+url+'\n\nClaim URL in downloadable workflow artifact.\n')
+          print('Cloudflare Decker URL: '+url)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-decker-access
+          path: cloudflare-access.txt
+          retention-days: 1
+          if-no-files-found: error
